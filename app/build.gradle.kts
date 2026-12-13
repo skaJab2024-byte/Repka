@@ -39,6 +39,9 @@ android {
 
     packaging {
         resources.excludes += "META-INF/*"
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 }
 

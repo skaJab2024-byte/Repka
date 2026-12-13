@@ -111,6 +111,33 @@ class TorController(private val context: Context) {
         return if (port > 0) port.toInt() else null
     }
 
+    private fun torBinary(): File {
+        val nativeDir = context.applicationInfo.nativeLibraryDir
+        val inNativeDir = File(nativeDir, "libtor.so")
+        if (inNativeDir.exists()) {
+            inNativeDir.setExecutable(true)
+            return inNativeDir
+        }
+        val primaryAbi = android.os.Build.SUPPORTED_ABIS.firstOrNull()
+            ?: throw IllegalStateException("не удалось определить архитектуру устройства")
+        val apkPath = context.applicationInfo.sourceDir
+            ?: throw IllegalStateException("не найден путь к APK приложения")
+        java.util.zip.ZipFile(File(apkPath)).use { zip ->
+            val entry = zip.entries().asSequence().firstOrNull {
+                Regex("lib/[^/]+/libtor\\.so").matches(it.name)
+            } ?: throw IllegalStateException(
+                "libtor.so отсутствует в APK — пересобери приложение"
+            )
+            val preferred = zip.getEntry("lib/$primaryAbi/libtor.so") ?: entry
+            val out = File(torDir, "libtor.so")
+            zip.getInputStream(preferred).use { input ->
+                out.outputStream().use { output -> input.copyTo(output) }
+            }
+            out.setExecutable(true)
+            return out
+        }
+    }
+
     private fun startTorProcess(bridgeLines: List<String>) {
         val dataDir = File(torDir, "data").apply { mkdirs() }
         val cacheDir = File(torDir, "cache").apply { mkdirs() }
@@ -141,9 +168,7 @@ class TorController(private val context: Context) {
         }
         val torrcFile = File(torDir, "torrc").apply { writeText(torrc) }
 
-        val torBinary = File(context.applicationInfo.nativeLibraryDir, "libtor.so")
-        if (!torBinary.exists()) throw IllegalStateException("libtor.so not found in nativeLibraryDir")
-        torBinary.setExecutable(true)
+        val torBinary = torBinary()
 
         torProcess = ProcessBuilder(torBinary.absolutePath, "-f", torrcFile.absolutePath)
             .directory(torDir)
