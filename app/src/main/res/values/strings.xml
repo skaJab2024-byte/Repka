@@ -26,6 +26,8 @@
     <string name="transport_obfs4">obfs4 (рекомендуется, обфускация)</string>
     <string name="transport_webtunnel">webtunnel (маскировка под HTTPS)</string>
     <string name="transport_snowflake">snowflake (через WebRTC-прокси)</string>
+    <string name="traffic_split_label">Дробление трафика (мобильные сети / жёсткий DPI): MTU 1300, iat-mode=2, авто-переход на snowflake</string>
+    <string name="toast_fallback_snowflake">Не удалось через выбранный транспорт — пробую snowflake (WebRTC, DPI не видит Tor)</string>
 
     <string name="stats_vpn_active">VPN активен</string>
     <string name="stats_session">Текущая сессия</string>

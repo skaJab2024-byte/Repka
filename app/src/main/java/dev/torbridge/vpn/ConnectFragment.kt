@@ -26,6 +26,8 @@ class ConnectFragment : Fragment() {
 
     private var torJob: Job? = null
     private var pendingVpnStart = false
+    private var fallbackTried = false
+    private var userCancelled = false
 
     private lateinit var statusView: TextView
     private lateinit var statusCard: MaterialCardView
@@ -116,44 +118,74 @@ class ConnectFragment : Fragment() {
                 statusCard.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.state_error))
                 connectButton.isEnabled = true
                 disconnectButton.isEnabled = false
+                maybeFallbackToSnowflake()
             }
         }
+    }
+
+    private fun prefs() =
+        requireContext().getSharedPreferences(TunnelVpnService.PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun buildLines(method: String): List<String> {
+        if (method == TunnelVpnService.TRANSPORT_DIRECT) return emptyList()
+        val split = prefs().getBoolean(TunnelVpnService.KEY_TRAFFIC_SPLIT, true)
+        val allLines = bridgesInput.text.toString()
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        var lines = allLines.filter { it.startsWith(method) }
+        if (method == TunnelVpnService.TRANSPORT_OBFS4 && split) {
+            lines = lines.map { line ->
+                val iat = Regex("iat-mode=\\d+")
+                if (iat.containsMatchIn(line)) line.replace(iat, "iat-mode=2") else "$line iat-mode=2"
+            }
+        }
+        if (lines.isEmpty() && method == TunnelVpnService.TRANSPORT_SNOWFLAKE) {
+            return listOf(TorController.DEFAULT_SNOWFLAKE_BRIDGE)
+        }
+        return lines
     }
 
     private fun connect() {
         val tor = (requireActivity().application as TorBridgeApp).tor
         if (torJob?.isActive == true) return
         val method = selectedTransport()
-        val allLines = bridgesInput.text.toString()
-            .lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
 
-        requireContext().getSharedPreferences(TunnelVpnService.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        prefs().edit()
             .putString(PREF_BRIDGES, bridgesInput.text.toString())
             .putString(TunnelVpnService.KEY_TRANSPORT, method)
             .apply()
 
-        val lines = if (method == TunnelVpnService.TRANSPORT_DIRECT) {
-            emptyList()
-        } else {
-            allLines.filter { it.startsWith(method) }
-        }
-
-        if (method != TunnelVpnService.TRANSPORT_DIRECT && lines.isEmpty()) {
-            val message = if (allLines.isEmpty()) {
-                getString(R.string.err_no_bridges)
-            } else {
+        val lines = buildLines(method)
+        if (lines.isEmpty()) {
+            val hasAny = bridgesInput.text.toString().trim().isNotEmpty()
+            val message = if (hasAny) {
                 getString(R.string.err_wrong_bridge_type, method)
+            } else {
+                getString(R.string.err_no_bridges)
             }
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             return
         }
 
+        userCancelled = false
+        fallbackTried = false
         pendingVpnStart = true
         torJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             tor.start(lines)
+        }
+    }
+
+    private fun maybeFallbackToSnowflake() {
+        val tor = (requireActivity().application as TorBridgeApp).tor
+        if (fallbackTried || userCancelled || torJob?.isActive == true) return
+        val transport = prefs().getString(TunnelVpnService.KEY_TRANSPORT, TunnelVpnService.TRANSPORT_OBFS4)
+        if (transport == TunnelVpnService.TRANSPORT_SNOWFLAKE) return
+        fallbackTried = true
+        Toast.makeText(context, R.string.toast_fallback_snowflake, Toast.LENGTH_LONG).show()
+        torJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            tor.stop()
+            tor.start(listOf(TorController.DEFAULT_SNOWFLAKE_BRIDGE))
         }
     }
 
@@ -162,6 +194,7 @@ class ConnectFragment : Fragment() {
         torJob?.cancel()
         torJob = null
         pendingVpnStart = false
+        userCancelled = true
         requireContext().startService(
             Intent(requireContext(), TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_STOP)
         )

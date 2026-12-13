@@ -22,6 +22,12 @@ class SettingsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val prefs = requireContext().getSharedPreferences(TunnelVpnService.PREFS_NAME, Context.MODE_PRIVATE)
 
+        val trafficSplit = view.findViewById<Switch>(R.id.traffic_split)
+        trafficSplit.isChecked = prefs.getBoolean(TunnelVpnService.KEY_TRAFFIC_SPLIT, true)
+        trafficSplit.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean(TunnelVpnService.KEY_TRAFFIC_SPLIT, checked).apply()
+        }
+
         val stopOnExit = view.findViewById<Switch>(R.id.stop_on_exit)
         stopOnExit.isChecked = prefs.getBoolean(TunnelVpnService.KEY_STOP_ON_EXIT, true)
         stopOnExit.setOnCheckedChangeListener { _, checked ->

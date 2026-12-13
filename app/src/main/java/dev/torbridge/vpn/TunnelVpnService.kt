@@ -94,9 +94,10 @@ class TunnelVpnService : VpnService() {
     }
 
     private fun establishTun(): ParcelFileDescriptor? {
+        val mtu = currentMtu()
         val builder = Builder()
             .setSession(SESSION_NAME)
-            .setMtu(MTU)
+            .setMtu(mtu)
             .addAddress(TUN_IPV4, 32)
             .addAddress(TUN_IPV6, 128)
             .addDnsServer(MAPDNS_IPV4)
@@ -133,7 +134,7 @@ class TunnelVpnService : VpnService() {
         config.writeText(
             """
             tunnel:
-              mtu: $MTU
+              mtu: ${currentMtu()}
               ipv4: $TUN_IPV4
               ipv6: '$TUN_IPV6'
             socks5:
@@ -150,6 +151,9 @@ class TunnelVpnService : VpnService() {
         )
         return config
     }
+
+    private fun currentMtu(): Int =
+        if (prefs.getBoolean(KEY_TRAFFIC_SPLIT, true)) MTU_SPLIT else MTU_NORMAL
 
     private fun startForegroundServiceWithNotification() {
         val channelId = "tunnel"
@@ -203,9 +207,12 @@ class TunnelVpnService : VpnService() {
         const val TRANSPORT_OBFS4 = "obfs4"
         const val TRANSPORT_WEBTUNNEL = "webtunnel"
         const val TRANSPORT_SNOWFLAKE = "snowflake"
+        const val TRANSPORT_MEEK_LITE = "meek_lite"
+        const val KEY_TRAFFIC_SPLIT = "traffic_split"
 
         private const val SESSION_NAME = "Tor VPN Bridge"
-        private const val MTU = 8500
+        private const val MTU_NORMAL = 1500
+        private const val MTU_SPLIT = 1300
         private const val TUN_IPV4 = "198.18.0.1"
         private const val TUN_IPV6 = "fc00::1"
         private const val MAPDNS_IPV4 = "198.18.0.2"

@@ -237,7 +237,7 @@ class TorController(private val context: Context) {
             } else {
                 idleAttempts++
             }
-            if (idleAttempts > 360) throw IllegalStateException("Таймаут подключения к Tor (3 минуты без прогресса)")
+            if (idleAttempts > 600) throw IllegalStateException("Таймаут подключения к Tor (5 минут без прогресса)")
             Thread.sleep(500)
         }
     }
@@ -282,5 +282,8 @@ class TorController(private val context: Context) {
 
     companion object {
         private const val TAG = "TorController"
+
+        const val DEFAULT_SNOWFLAKE_BRIDGE =
+            "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72"
     }
 }

@@ -6,6 +6,12 @@
     android:padding="16dp">
 
     <Switch
+        android:id="@+id/traffic_split"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/traffic_split_label" />
+
+    <Switch
         android:id="@+id/stop_on_exit"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
