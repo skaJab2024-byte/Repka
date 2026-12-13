@@ -5,6 +5,7 @@
     <string name="notif_title">Tor VPN Bridge</string>
     <string name="notif_text">Трафик идёт через Tor</string>
     <string name="status_off">Отключено</string>
+    <string name="status_starting">Запуск…</string>
     <string name="status_bootstrap">Подключение к Tor… %1$d%% (%2$s)</string>
     <string name="status_ready">Tor готов. VPN-туннель запущен.</string>
     <string name="status_error">Ошибка: %1$s</string>

@@ -3,7 +3,10 @@ package dev.torbridge.vpn
 import android.content.Context
 import android.util.Log
 import IPtProxy.IPtProxy as IPtLib
+import IPtProxy.OnTransportEvents
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import net.freehaven.tor.control.TorControlConnection
 import java.io.File
@@ -18,17 +21,20 @@ sealed interface TorState {
 
 class TorController(private val context: Context) {
 
-    var state: TorState = TorState.Off
-        private set
+    private val _state = MutableStateFlow<TorState>(TorState.Off)
+    val state: StateFlow<TorState> = _state
 
     private var torProcess: Process? = null
     private var control: TorControlConnection? = null
     private var ptController: IPtProxy.Controller? = null
+    private val startedTransports = mutableSetOf<String>()
 
     private val torDir by lazy { File(context.filesDir, "tor").apply { mkdirs() } }
 
     suspend fun start(bridgeLines: List<String>): TorState = withContext(Dispatchers.IO) {
-        if (state is TorState.Ready || state is TorState.Bootstrap) return@withContext state
+        val current = _state.value
+        if (current is TorState.Ready || current is TorState.Bootstrap) return@withContext current
+        _state.value = TorState.Bootstrap(0, "Запуск")
         try {
             startPluggableTransports(bridgeLines)
             startTorProcess(bridgeLines)
@@ -37,28 +43,67 @@ class TorController(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "tor start failed", e)
             stop()
-            TorState.Error(e.message ?: e.javaClass.simpleName).also { state = it }
+            val message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            TorState.Error(message).also { _state.value = it }
         }
+    }
+
+    private fun ptStateDir(): File = File(context.cacheDir, "pt_state").apply { mkdirs() }
+
+    private fun obtainPtController(): IPtProxy.Controller {
+        ptController?.let { return it }
+        IPtLib.touch()
+        val events = object : OnTransportEvents {
+            override fun connected(name: String?) {
+                Log.i(TAG, "transport connected: $name")
+            }
+            override fun error(name: String?, e: java.lang.Exception?) {
+                Log.e(TAG, "transport error: $name", e)
+            }
+            override fun stopped(name: String?, e: java.lang.Exception?) {
+                Log.i(TAG, "transport stopped: $name")
+            }
+        }
+        val controller = runCatching { IPtLib.newController(ptStateDir().absolutePath, true, false, "INFO", events) }
+            .getOrNull()
+            ?: runCatching {
+                IPtProxy.Controller(ptStateDir().absolutePath, true, false, "INFO", events)
+            }.getOrNull()
+        if (controller == null) {
+            throw IllegalStateException(
+                "IPtProxy не смог создать контроллер транспортов (state dir: ${ptStateDir().absolutePath})"
+            )
+        }
+        ptController = controller
+        startedTransports.clear()
+        return controller
     }
 
     private fun startPluggableTransports(bridgeLines: List<String>) {
         if (bridgeLines.isEmpty()) return
-        val needsObfs4 = bridgeLines.any { it.startsWith("obfs4") || it.startsWith("webtunnel") }
-        val needsSnowflake = bridgeLines.any { it.startsWith("snowflake") }
-        val ptDir = File(context.cacheDir, "pt_state").apply { mkdirs() }
-        val controller = IPtLib.newController(
-            ptDir.absolutePath, true, false, "INFO",
-            object : IPtProxy.OnTransportEvents {
-                override fun connected(name: String?) {}
-                override fun error(name: String?, e: java.lang.Exception?) {
-                    Log.e(TAG, "transport error: $name", e)
-                }
-                override fun stopped(name: String?, e: java.lang.Exception?) {}
+        val transports = buildList {
+            if (bridgeLines.any { it.startsWith("obfs4") || it.startsWith("webtunnel") }) {
+                add(IPtLib.Obfs4)
             }
-        )
-        if (needsObfs4) controller.start(IPtLib.Obfs4, "")
-        if (needsSnowflake) controller.start(IPtLib.Snowflake, "")
-        ptController = controller
+            if (bridgeLines.any { it.startsWith("snowflake") }) add(IPtLib.Snowflake)
+            if (bridgeLines.any { it.startsWith("meek_lite") }) add(IPtLib.MeekLite)
+        }
+        if (transports.isEmpty()) {
+            throw IllegalStateException(
+                "Неподдерживаемый тип моста. Ожидалась строка, начинающаяся с obfs4 / snowflake / webtunnel / meek_lite"
+            )
+        }
+        val controller = obtainPtController()
+        for (transport in transports) {
+            if (!startedTransports.add(transport)) continue
+            try {
+                controller.start(transport, "")
+                startedTransports.add(transport)
+            } catch (e: Exception) {
+                startedTransports.remove(transport)
+                throw IllegalStateException("Не удалось запустить транспорт $transport: ${e.message}", e)
+            }
+        }
     }
 
     private fun ptPort(method: String): Int? {
@@ -88,6 +133,9 @@ class TorController(private val context: Context) {
                 ptPort(IPtLib.Snowflake)?.let {
                     appendLine("ClientTransportPlugin snowflake socks5 127.0.0.1:$it")
                 }
+                ptPort(IPtLib.MeekLite)?.let {
+                    appendLine("ClientTransportPlugin meek_lite socks5 127.0.0.1:$it")
+                }
                 bridgeLines.filter { it.isNotBlank() }.forEach { appendLine("Bridge $it") }
             }
         }
@@ -111,6 +159,7 @@ class TorController(private val context: Context) {
             Thread.sleep(500)
             attempts++
         }
+        if (!cookie.exists()) throw IllegalStateException("tor не создал control cookie")
         var connected: TorControlConnection? = null
         attempts = 0
         while (connected == null && attempts < 60) {
@@ -124,16 +173,16 @@ class TorController(private val context: Context) {
                 attempts++
             }
         }
-        control = connected ?: throw IllegalStateException("cannot reach control port 9051")
+        control = connected ?: throw IllegalStateException("нет доступа к control-порту 9051")
     }
 
     private fun checkAlive() {
-        val p = torProcess ?: throw IllegalStateException("tor process is null")
-        if (!p.isAlive) throw IllegalStateException("tor exited: ${p.exitValue()}")
+        val p = torProcess ?: throw IllegalStateException("tor процесс не запущен")
+        if (!p.isAlive) throw IllegalStateException("tor завершился с кодом ${p.exitValue()}, см. ${File(torDir, "tor.log")}")
     }
 
     private fun pollBootstrap(): TorState {
-        val conn = control ?: throw IllegalStateException("no control connection")
+        val conn = control ?: throw IllegalStateException("нет control-соединения")
         var lastPhase = ""
         var idleAttempts = 0
         while (true) {
@@ -149,17 +198,17 @@ class TorController(private val context: Context) {
                 val progress = Regex("PROGRESS=(\\d+)").find(phase)?.groupValues?.get(1)?.toInt()
                 val summary = Regex("SUMMARY=\"?([^\"\n]+)\"?").find(phase)?.groupValues?.get(1)
                 if (progress != null) {
-                    state = if (progress >= 100) {
+                    _state.value = if (progress >= 100) {
                         TorState.Ready
                     } else {
                         TorState.Bootstrap(progress, summary ?: "")
                     }
                 }
-                if (progress != null && progress >= 100) return state
+                if (progress != null && progress >= 100) return _state.value
             } else {
                 idleAttempts++
             }
-            if (idleAttempts > 240) throw IllegalStateException("bootstrap timeout")
+            if (idleAttempts > 360) throw IllegalStateException("Таймаут подключения к Tor (3 минуты без прогресса)")
             Thread.sleep(500)
         }
     }
@@ -175,11 +224,12 @@ class TorController(private val context: Context) {
         torProcess?.destroy()
         torProcess = null
         ptController?.let { c ->
-            runCatching { c.stop(IPtLib.Obfs4) }
-            runCatching { c.stop(IPtLib.Snowflake) }
+            for (transport in startedTransports.toList()) {
+                runCatching { c.stop(transport) }
+                startedTransports.remove(transport)
+            }
         }
-        ptController = null
-        state = TorState.Off
+        _state.value = TorState.Off
     }
 
     companion object {
