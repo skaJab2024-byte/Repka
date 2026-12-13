@@ -38,10 +38,14 @@ app/src/main/java/dev/torbridge/vpn/
 └── TunnelVpnService.kt  # VpnService + hev-socks5-tunnel (tun2socks)
 ```
 
+## Готовый APK
+
+Полная сборка (все 4 архитектуры, debug-подпись) лежит в репозитории:
+[`release/app-debug.apk`](release/app-debug.apk) — скачивается напрямую, ставить на Android 10+.
+
 ## Сборка
 
-Проект уже собран: `app/build/outputs/apk/debug/app-debug.apk` (debug-подпись, ставится на устройство
-напрямую, если разрешена установка из неизвестных источников).
+Пересобрать самому:
 
 Для самостоятельной пересборки нужны JDK 17 и Android SDK (platform 34, build-tools 34):
 
