@@ -5,16 +5,22 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import hev.htproxy.TProxyService
 import java.io.File
+import kotlin.concurrent.thread
 
 class TunnelVpnService : VpnService() {
 
     private var tunFd: ParcelFileDescriptor? = null
+    private var statsThread: Thread? = null
+    private val prefs: SharedPreferences by lazy {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -35,14 +41,56 @@ class TunnelVpnService : VpnService() {
         tunFd = fd
         val config = writeHevConfig()
         TProxyService.TProxyStartService(config.absolutePath, fd.fd)
+        startStatsPolling()
+        startTorWatcher()
     }
 
     private fun stopTunnel() {
+        statsThread?.interrupt()
+        statsThread = null
         runCatching { TProxyService.TProxyStopService() }
         runCatching { tunFd?.close() }
         tunFd = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun startTorWatcher() {
+        Thread {
+            try {
+                val tor = (application as TorBridgeApp).tor
+                while (!Thread.currentThread().isInterrupted && tunFd != null) {
+                    when (tor.state.value) {
+                        is TorState.Error, TorState.Off -> {
+                            runCatching { stopTunnelViaService() }
+                            return@Thread
+                        }
+                        else -> {}
+                    }
+                    Thread.sleep(2000)
+                }
+            } catch (_: InterruptedException) {
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    private fun stopTunnelViaService() {
+        val intent = Intent(this, TunnelVpnService::class.java).setAction(ACTION_STOP)
+        startService(intent)
+    }
+
+    private fun startStatsPolling() {
+        statsThread?.interrupt()
+        statsThread = thread(start = true, isDaemon = true) {
+            try {
+                while (!Thread.currentThread().isInterrupted && tunFd != null) {
+                    val s = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
+                    if (s != null && s.size >= 4) TrafficMonitor.update(s[1], s[3])
+                    Thread.sleep(1000)
+                }
+            } catch (_: InterruptedException) {
+            }
+        }
     }
 
     private fun establishTun(): ParcelFileDescriptor? {
@@ -56,7 +104,24 @@ class TunnelVpnService : VpnService() {
             .addRoute("128.0.0.0", 1)
             .addRoute("::", 1)
             .addRoute("8000::", 1)
-            .addDisallowedApplication(packageName)
+
+        val mode = prefs.getString(KEY_FILTER_MODE, FILTER_OFF) ?: FILTER_OFF
+        val selected = prefs.getStringSet(KEY_APP_SET, emptySet()) ?: emptySet()
+        when (mode) {
+            FILTER_WHITELIST -> {
+                runCatching { builder.addDisallowedApplication(packageName) }
+                selected.forEach { pkg ->
+                    runCatching { builder.addAllowedApplication(pkg) }
+                }
+            }
+            FILTER_BLACKLIST -> {
+                runCatching { builder.addDisallowedApplication(packageName) }
+                selected.forEach { pkg ->
+                    if (pkg != packageName) runCatching { builder.addDisallowedApplication(pkg) }
+                }
+            }
+            else -> runCatching { builder.addDisallowedApplication(packageName) }
+        }
 
         return builder.establish()
     }
@@ -108,7 +173,16 @@ class TunnelVpnService : VpnService() {
         startForeground(NOTIFICATION_ID, notification)
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (prefs.getBoolean(KEY_STOP_ON_EXIT, true)) {
+            stopTunnel()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        statsThread?.interrupt()
+        statsThread = null
         runCatching { TProxyService.TProxyStopService() }
         runCatching { tunFd?.close() }
         tunFd = null
@@ -117,6 +191,19 @@ class TunnelVpnService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "dev.torbridge.vpn.STOP"
+        const val PREFS_NAME = "tor_bridge_prefs"
+        const val KEY_FILTER_MODE = "filter_mode"
+        const val KEY_APP_SET = "app_set"
+        const val KEY_STOP_ON_EXIT = "stop_on_exit"
+        const val KEY_TRANSPORT = "transport"
+        const val FILTER_OFF = "off"
+        const val FILTER_WHITELIST = "whitelist"
+        const val FILTER_BLACKLIST = "blacklist"
+        const val TRANSPORT_DIRECT = "direct"
+        const val TRANSPORT_OBFS4 = "obfs4"
+        const val TRANSPORT_WEBTUNNEL = "webtunnel"
+        const val TRANSPORT_SNOWFLAKE = "snowflake"
+
         private const val SESSION_NAME = "Tor VPN Bridge"
         private const val MTU = 8500
         private const val TUN_IPV4 = "198.18.0.1"

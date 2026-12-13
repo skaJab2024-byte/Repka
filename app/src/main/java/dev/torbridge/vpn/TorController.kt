@@ -28,6 +28,7 @@ class TorController(private val context: Context) {
     private var control: TorControlConnection? = null
     private var ptController: IPtProxy.Controller? = null
     private val startedTransports = mutableSetOf<String>()
+    private var watchdog: Thread? = null
 
     private val torDir by lazy { File(context.filesDir, "tor").apply { mkdirs() } }
 
@@ -229,7 +230,10 @@ class TorController(private val context: Context) {
                         TorState.Bootstrap(progress, summary ?: "")
                     }
                 }
-                if (progress != null && progress >= 100) return _state.value
+                if (progress != null && progress >= 100) {
+                    startWatchdog()
+                    return _state.value
+                }
             } else {
                 idleAttempts++
             }
@@ -238,11 +242,30 @@ class TorController(private val context: Context) {
         }
     }
 
+    private fun startWatchdog() {
+        watchdog?.interrupt()
+        watchdog = Thread {
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    Thread.sleep(2000)
+                    val p = torProcess ?: return@Thread
+                    if (!p.isAlive) {
+                        _state.value = TorState.Error("Процесс Tor остановился")
+                        return@Thread
+                    }
+                }
+            } catch (_: InterruptedException) {
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
     fun newNym() {
         runCatching { control?.signal("NEWNYM") }
     }
 
     fun stop() {
+        watchdog?.interrupt()
+        watchdog = null
         runCatching { control?.shutdownTor("SHUTDOWN") }
         control = null
         Thread.sleep(300)

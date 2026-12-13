@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="state_off">#FF78909C</color>
+    <color name="state_busy">#FFF9A825</color>
+    <color name="state_ready">#FF2E7D32</color>
+    <color name="state_error">#FFC62828</color>
+</resources>

@@ -15,4 +15,36 @@
     <string name="connect">Подключить</string>
     <string name="disconnect">Отключить</string>
     <string name="vpn_permission_denied">Разрешение VPN не выдано</string>
+
+    <string name="tab_connect">Подключение</string>
+    <string name="tab_stats">Статистика</string>
+    <string name="tab_apps">Приложения</string>
+    <string name="tab_settings">Настройки</string>
+
+    <string name="transport_label">Метод маскировки трафика (анти-DPI)</string>
+    <string name="transport_direct">Прямое подключение (без маскировки)</string>
+    <string name="transport_obfs4">obfs4 (рекомендуется, обфускация)</string>
+    <string name="transport_webtunnel">webtunnel (маскировка под HTTPS)</string>
+    <string name="transport_snowflake">snowflake (через WebRTC-прокси)</string>
+
+    <string name="stats_vpn_active">VPN активен</string>
+    <string name="stats_session">Текущая сессия</string>
+    <string name="stats_total">Всего за все сессии</string>
+    <string name="stats_rx_speed">↓ %1$s/с</string>
+    <string name="stats_tx_speed">↑ %1$s/с</string>
+    <string name="stats_rx_total">↓ Получено: %1$s</string>
+    <string name="stats_tx_total">↑ Отправлено: %1$s</string>
+    <string name="reset_stats">Сбросить статистику</string>
+
+    <string name="mode_off">Без фильтрации (туннелировать все приложения)</string>
+    <string name="mode_whitelist">Белый список: только выбранные через VPN</string>
+    <string name="mode_blacklist">Чёрный список: выбранные — мимо VPN</string>
+    <string name="app_search_hint">Поиск приложения…</string>
+
+    <string name="stop_on_exit">Останавливать VPN при закрытии приложения</string>
+    <string name="open_vpn_settings">Открыть настройки VPN Android</string>
+    <string name="app_version_label">Версия приложения: %1$s</string>
+
+    <string name="err_no_bridges">Сначала вставь строки мостов или выбери прямой режим</string>
+    <string name="err_wrong_bridge_type">В списке мостов нет мостов типа %1$s</string>
 </resources>
